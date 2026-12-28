@@ -30,15 +30,17 @@ function escapeHtml(value) {
 }
 
 function renderInline(text) {
-  let safe = escapeHtml(text);
-  safe = safe.replace(/`([^`]+)`/g, '<code>$1</code>');
+  const codes = [];
+  // Set code spans aside so asterisks and brackets inside them stay literal.
+  let safe = escapeHtml(text).replace(/\0/g, '');
+  safe = safe.replace(/`([^`]+)`/g, (match, code) => `\0${codes.push(code) - 1}\0`);
   safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   safe = safe.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   safe = safe.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (match, label, href) => {
     const allowed = /^(https?:\/\/|mailto:|#|\.\.?\/|\/)/i.test(href) && !/^\/\//.test(href);
     return allowed ? `<a href="${href}" rel="noopener noreferrer">${label}</a>` : label;
   });
-  return safe;
+  return safe.replace(/\0(\d+)\0/g, (match, index) => `<code>${codes[index]}</code>`);
 }
 
 function renderMarkdown(markdown) {
@@ -52,7 +54,7 @@ function renderMarkdown(markdown) {
     paragraph = [];
   };
   const flushList = () => {
-    if (list) blocks.push(`<${list.type}>${list.items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</${list.type}>`);
+    if (list) blocks.push(`<${list.type}${list.start > 1 ? ` start="${list.start}"` : ''}>${list.items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</${list.type}>`);
     list = null;
   };
   for (const line of lines) {
@@ -74,7 +76,7 @@ function renderMarkdown(markdown) {
       flushParagraph();
       const type = /^\s*\d+\./.test(line) ? 'ol' : 'ul';
       if (list && list.type !== type) flushList();
-      if (!list) list = { type, items: [] };
+      if (!list) list = { type, start: type === 'ol' ? parseInt(item[1], 10) : 1, items: [] };
       list.items.push(item[2]);
       continue;
     }
@@ -103,6 +105,7 @@ try { input.value = localStorage.getItem(STORAGE_KEY) ?? sample; } catch { input
 updatePreview();
 input.addEventListener('input', saveDraft);
 document.querySelector('#reset-button').addEventListener('click', () => {
+  if (input.value.trim() && input.value !== sample && !confirm('Replace your current draft with the sample?')) return;
   input.value = sample;
   saveDraft();
   input.focus();
